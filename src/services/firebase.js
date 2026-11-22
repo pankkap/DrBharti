@@ -5,12 +5,12 @@ import { getStorage, ref, uploadBytes, getDownloadURL, deleteObject } from 'fire
 
 // Firebase configuration using environment variables
 export const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'doctor-app-a26e4.firebaseapp.com',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'doctor-app-a26e4',
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'doctor-app-a26e4.firebasestorage.app',
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '673191812078',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:673191812078:web:e4cdd2d3ac04b36853ccff',
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyBk6x6IXpxbxnzGix_CsTNuSG94owz24eE',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'doctor-app-c1ffa.firebaseapp.com',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'doctor-app-c1ffa',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'doctor-app-c1ffa.firebasestorage.app',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '482023305959',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:482023305959:web:39bb878d8fba68eff6a842',
 };
 
 // Initialize Firebase safely (avoid duplicate app initialization in dev / HMR)
