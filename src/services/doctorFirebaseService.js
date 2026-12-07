@@ -425,6 +425,108 @@ export const deleteGalleryRecord = async (doctorId, galleryId) => {
 };
 
 // ==========================================
+// CLINICAL RECORDS / VISIT HISTORY (Per Patient)
+// ==========================================
+
+export const subscribeClinicalRecords = (doctorId, patientId, callback) => {
+  if (!doctorId || !patientId) return () => {};
+  const recordsRef = collection(db, 'DoctorApp', doctorId, 'patients', patientId, 'clinicalRecords');
+  const q = query(recordsRef, orderBy('visitDate', 'desc'));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const records = [];
+      snapshot.forEach((doc) => {
+        records.push({ id: doc.id, ...doc.data() });
+      });
+      callback(records);
+    },
+    (err) => {
+      console.warn(`Clinical records subscription warning (${doctorId}/${patientId}):`, err);
+      return onSnapshot(collection(db, 'DoctorApp', doctorId, 'patients', patientId, 'clinicalRecords'), (snap) => {
+        const list = [];
+        snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+        callback(list);
+      });
+    }
+  );
+};
+
+export const addClinicalRecord = async (doctorId, patientId, recordData) => {
+  if (!doctorId || !patientId) throw new Error('Doctor ID and Patient ID required');
+  try {
+    const recordsRef = collection(db, 'DoctorApp', doctorId, 'patients', patientId, 'clinicalRecords');
+    const recordId = `CR-${Date.now()}`;
+    const docRef = doc(recordsRef, recordId);
+
+    const record = cleanForFirestore({
+      ...recordData,
+      id: recordId,
+      doctorId,
+      patientId,
+      visitDate: recordData.visitDate || new Date().toISOString().split('T')[0],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(docRef, record);
+    return { id: recordId, ...record };
+  } catch (error) {
+    console.error('Error adding clinical record:', error);
+    throw error;
+  }
+};
+
+export const updateClinicalRecord = async (doctorId, patientId, recordId, updateData) => {
+  if (!doctorId || !patientId || !recordId) throw new Error('Doctor ID, Patient ID, and Record ID required');
+  try {
+    const docRef = doc(db, 'DoctorApp', doctorId, 'patients', patientId, 'clinicalRecords', recordId);
+    const cleaned = cleanForFirestore({
+      ...updateData,
+      updatedAt: serverTimestamp(),
+    });
+    await updateDoc(docRef, cleaned);
+    return { id: recordId, ...updateData };
+  } catch (error) {
+    console.error('Error updating clinical record:', error);
+    throw error;
+  }
+};
+
+export const deleteClinicalRecord = async (doctorId, patientId, recordId) => {
+  if (!doctorId || !patientId || !recordId) throw new Error('Doctor ID, Patient ID, and Record ID required');
+  try {
+    const docRef = doc(db, 'DoctorApp', doctorId, 'patients', patientId, 'clinicalRecords', recordId);
+    await deleteDoc(docRef);
+    return true;
+  } catch (error) {
+    console.error('Error deleting clinical record:', error);
+    throw error;
+  }
+};
+
+export const subscribeAllClinicalRecords = (doctorId, callback) => {
+  if (!doctorId) return () => {};
+  const recordsRef = collection(db, 'DoctorApp', doctorId, 'clinicalRecords');
+  const q = query(recordsRef, orderBy('visitDate', 'desc'));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const records = [];
+      snapshot.forEach((doc) => {
+        records.push({ id: doc.id, ...doc.data() });
+      });
+      callback(records);
+    },
+    (err) => {
+      console.warn(`All clinical records subscription warning (${doctorId}):`, err);
+    }
+  );
+};
+
+// ==========================================
 // 1-HOUR APPOINTMENT REMINDER HELPERS
 // ==========================================
 

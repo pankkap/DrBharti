@@ -11,6 +11,7 @@ import {
   INITIAL_DISCOUNT_CONFIG,
   INITIAL_DISCOUNT_LEADS,
   INITIAL_PATIENTS,
+  INITIAL_CLINICAL_RECORDS,
 } from '../data/initialData';
 import {
   formatDoctorNotification,
@@ -19,9 +20,6 @@ import {
   formatOneHourReminderNotification,
   sendWhatsAppCloudNotification,
 } from '../services/whatsappClientService';
-import CursorSnackbar from '../components/common/CursorSnackbar';
-import { useAuth } from './AuthContext';
-import { getActiveDoctorId } from '../services/firebase';
 import {
   subscribeDoctorProfile,
   saveDoctorProfile,
@@ -40,9 +38,19 @@ import {
   deleteGalleryRecord,
   parseAppointmentToMillis,
   markAppointmentReminderSent,
+  subscribeClinicalRecords,
+  addClinicalRecord as addClinicalRecordToFirestore,
+  updateClinicalRecord as updateClinicalRecordInFirestore,
+  deleteClinicalRecord as deleteClinicalRecordFromFirestore,
+  subscribeAllClinicalRecords,
 } from '../services/doctorFirebaseService';
+import CursorSnackbar from '../components/common/CursorSnackbar';
+import { useAuth } from './AuthContext';
+import { getActiveDoctorId } from '../services/firebase';
 
-const AppContext = createContext();
+const AppContext =
+  globalThis.__DR_BHARTI_APP_CONTEXT__ ||
+  (globalThis.__DR_BHARTI_APP_CONTEXT__ = createContext({}));
 
 export const AppProvider = ({ children }) => {
   const { doctorId: authDoctorId, adminUser } = useAuth();
@@ -153,6 +161,18 @@ export const AppProvider = ({ children }) => {
       } catch (e) {}
     }
     return INITIAL_PATIENTS;
+  });
+
+  // Clinical Records State (visit history with prescriptions per patient)
+  const [clinicalRecords, setClinicalRecords] = useState(() => {
+    const saved = localStorage.getItem('app_clinical_records');
+    if (saved && saved !== '{}') {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) return parsed;
+      } catch (e) {}
+    }
+    return INITIAL_CLINICAL_RECORDS || {};
   });
 
   // Contact Requests State
@@ -341,6 +361,9 @@ export const AppProvider = ({ children }) => {
       }
     });
 
+    // 5. Subscribe to Clinical Records for all patients (lazy-loaded per patient)
+    // We'll subscribe per patient when needed via subscribeClinicalRecords in components
+
     return () => {
       if (typeof unsubProfile === 'function') unsubProfile();
       if (typeof unsubApts === 'function') unsubApts();
@@ -377,6 +400,10 @@ export const AppProvider = ({ children }) => {
   useEffect(() => {
     localStorage.setItem('app_patients', JSON.stringify(patients));
   }, [patients]);
+
+  useEffect(() => {
+    localStorage.setItem('app_clinical_records', JSON.stringify(clinicalRecords));
+  }, [clinicalRecords]);
 
   useEffect(() => {
     localStorage.setItem('app_contact_requests', JSON.stringify(contactRequests));
@@ -839,6 +866,102 @@ export const AppProvider = ({ children }) => {
     }
   };
 
+  const seededClinicalRef = useRef(new Set());
+
+  // CLINICAL RECORDS CRUD (Visit History with Prescriptions per Patient)
+  const loadClinicalRecords = (patientId, onLoaded) => {
+    if (!activeDoctorId || !patientId) {
+      if (typeof onLoaded === 'function') onLoaded();
+      return () => {};
+    }
+    let firstSnapshot = true;
+    const unsub = subscribeClinicalRecords(activeDoctorId, patientId, (records) => {
+      if (records.length > 0) {
+        setClinicalRecords((prev) => ({ ...prev, [patientId]: records }));
+      } else if (
+        INITIAL_CLINICAL_RECORDS[patientId]?.length > 0 &&
+        !seededClinicalRef.current.has(patientId)
+      ) {
+        seededClinicalRef.current.add(patientId);
+        const seedList = INITIAL_CLINICAL_RECORDS[patientId];
+        setClinicalRecords((prev) => ({ ...prev, [patientId]: seedList }));
+        Promise.all(
+          seedList.map((rec) => addClinicalRecordToFirestore(activeDoctorId, patientId, rec))
+        ).catch((e) => console.warn('Auto-seed clinical records error:', e));
+      } else if (seededClinicalRef.current.has(patientId)) {
+        setClinicalRecords((prev) => ({ ...prev, [patientId]: [] }));
+      }
+      if (firstSnapshot) {
+        firstSnapshot = false;
+        if (typeof onLoaded === 'function') onLoaded();
+      }
+    });
+    return unsub;
+  };
+
+  const addClinicalRecord = async (patientId, recordData) => {
+    const localId = `CR-${Date.now()}`;
+    const newRecord = {
+      id: localId,
+      ...recordData,
+      visitDate: recordData.visitDate || new Date().toISOString().split('T')[0],
+      createdAt: new Date().toISOString(),
+    };
+
+    setClinicalRecords((prev) => ({
+      ...prev,
+      [patientId]: [newRecord, ...(prev[patientId] || [])],
+    }));
+
+    if (activeDoctorId) {
+      try {
+        const saved = await addClinicalRecordToFirestore(activeDoctorId, patientId, recordData);
+        setClinicalRecords((prev) => ({
+          ...prev,
+          [patientId]: (prev[patientId] || []).map((r) => (r.id === localId ? saved : r)),
+        }));
+        return saved;
+      } catch (e) {
+        console.warn('Firestore add clinical record error:', e);
+      }
+    }
+    return newRecord;
+  };
+
+  const updateClinicalRecord = async (patientId, recordId, updateData) => {
+    setClinicalRecords((prev) => ({
+      ...prev,
+      [patientId]: prev[patientId]?.map((r) => (r.id === recordId ? { ...r, ...updateData } : r)) || [],
+    }));
+
+    if (activeDoctorId) {
+      try {
+        await updateClinicalRecordInFirestore(activeDoctorId, patientId, recordId, updateData);
+      } catch (e) {
+        console.warn('Firestore update clinical record error:', e);
+      }
+    }
+  };
+
+  const deleteClinicalRecord = async (patientId, recordId) => {
+    setClinicalRecords((prev) => ({
+      ...prev,
+      [patientId]: prev[patientId]?.filter((r) => r.id !== recordId) || [],
+    }));
+
+    if (activeDoctorId) {
+      try {
+        await deleteClinicalRecordFromFirestore(activeDoctorId, patientId, recordId);
+      } catch (e) {
+        console.warn('Firestore delete clinical record error:', e);
+      }
+    }
+  };
+
+  const getClinicalRecords = (patientId) => {
+    return clinicalRecords[patientId] || [];
+  };
+
   // WhatsApp Settings Setter (Firestore-synced)
   const setWhatsappSettings = async (newSettings) => {
     const resolved = typeof newSettings === 'function' ? newSettings(whatsappSettings) : newSettings;
@@ -1071,6 +1194,12 @@ export const AppProvider = ({ children }) => {
         addPatient,
         updatePatient,
         deletePatient,
+        clinicalRecords,
+        loadClinicalRecords,
+        addClinicalRecord,
+        updateClinicalRecord,
+        deleteClinicalRecord,
+        getClinicalRecords,
         contactRequests,
         whatsappSettings,
         setWhatsappSettings,
@@ -1110,4 +1239,4 @@ export const AppProvider = ({ children }) => {
   );
 };
 
-export const useApp = () => useContext(AppContext);
+export const useApp = () => useContext(AppContext) || {};

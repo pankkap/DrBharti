@@ -1,7 +1,7 @@
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage } from './firebase';
-import { INITIAL_PATIENTS } from '../data/initialData';
+import { INITIAL_PATIENTS, INITIAL_CLINICAL_RECORDS } from '../data/initialData';
 
 /**
  * Helper to convert an image URL (local asset, base64 dataURL, or remote URL) to a Blob
@@ -190,6 +190,27 @@ export const syncAllDataToFirebase = async (doctorId = 'doc001', currentAppData 
         { merge: true }
       );
       results.patientsUploaded += 1;
+
+      // Seed clinical records for this patient if available
+      const clinicalList =
+        (currentAppData.clinicalRecords && currentAppData.clinicalRecords[patientId]) ||
+        INITIAL_CLINICAL_RECORDS[patientId] ||
+        [];
+      for (const rec of clinicalList) {
+        const recId = rec.id || `CR-${Date.now()}`;
+        const recDocRef = doc(db, 'DoctorApp', docId, 'patients', patientId, 'clinicalRecords', recId);
+        await setDoc(
+          recDocRef,
+          {
+            ...rec,
+            id: recId,
+            doctorId: docId,
+            patientId,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
     } catch (err) {
       console.error(`Firestore error uploading patient ${patientId}:`, err);
       results.firestoreErrors.push(`Patient ${patientId}: ${err.message}`);
